@@ -4,7 +4,7 @@ Fraud Sentinel AI is a local fraud analysis prototype with:
 
 - A FastAPI backend for single-transaction and batch fraud scoring.
 - An XGBoost pipeline trained from PaySim-style transaction data.
-- A Next.js frontend for transaction review, batch dashboards, drill-down samples, and PDF export.
+- A Next.js frontend for transaction review, batch dashboards, and drill-down samples.
 - Optional OpenRouter-powered analyst summaries when `OPENROUTER_API_KEY` is configured.
 
 ## Project Layout
@@ -36,6 +36,26 @@ npm run dev
 ```
 
 Set `NEXT_PUBLIC_API_BASE_URL` in `frontend/.env.local` if the backend is not running on `http://localhost:8000`.
+
+## Deployment
+
+Deploy the frontend and backend as separate Vercel projects.
+
+### Frontend on Vercel
+
+Use the repository root as the Vercel project root. The root `vercel.json` deploys only the frontend service from `frontend/`.
+
+Set this environment variable after the backend project is deployed:
+
+```text
+NEXT_PUBLIC_API_BASE_URL=https://your-backend-vercel-url
+```
+
+### Backend on Vercel
+
+Create a separate Vercel project for the backend and set the Vercel project root directory to `backend`.
+
+The backend project uses `backend/vercel.json`, which deploys `main.py` with `@vercel/python` and excludes non-runtime files from the function bundle. The root `vercel.json` intentionally does not include the backend service because deploying both services from the root caused the backend bundle to exceed Vercel's function size limit.
 
 ## Model Training
 

@@ -5,7 +5,6 @@ import {
   AlertTriangle,
   ArrowUpRight,
   Clock3,
-  Download,
   FileText,
   Gauge,
   ListFilter,
@@ -45,14 +44,6 @@ function miniBars(seed: number) {
 
 export default function BatchResultsDashboard({ data, onReset }: { data: BatchResults; onReset: () => void }) {
   const [drillDown, setDrillDown] = useState<{ title: string; rows: TransactionSample[] } | null>(null);
-
-  const handleDownload = () => {
-    const linkSource = `data:application/pdf;base64,${data.pdf_report}`;
-    const downloadLink = document.createElement("a");
-    downloadLink.href = linkSource;
-    downloadLink.download = "Fraud_Analysis_Report.pdf";
-    downloadLink.click();
-  };
 
   const kpis = [
     {
@@ -110,13 +101,6 @@ export default function BatchResultsDashboard({ data, onReset }: { data: BatchRe
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <button
-            onClick={handleDownload}
-            className="inline-flex items-center gap-2 rounded-lg bg-slate-950 px-4 py-2 text-sm font-bold text-white transition hover:bg-slate-800"
-          >
-            <Download className="h-4 w-4" />
-            Download PDF
-          </button>
           <button
             onClick={onReset}
             className="inline-flex items-center gap-2 rounded-lg border border-slate-200 px-4 py-2 text-sm font-bold text-slate-700 transition hover:bg-slate-50"

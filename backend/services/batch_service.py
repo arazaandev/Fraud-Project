@@ -1,28 +1,11 @@
 import pandas as pd
 import io
-import base64
 import re
 import json
-import tempfile
-import matplotlib
-matplotlib.use('Agg')
-import matplotlib.pyplot as plt
-import seaborn as sns
-from fpdf import FPDF
 from services.action_service import generate_batch_actions
 from services.ml_service import get_pipeline
 from services.llm_service import OPENROUTER_API_KEY
 import httpx
-
-def sanitize_text(text: str) -> str:
-    replacements = {
-        '\u2014': '--', '\u2013': '-', '\u2018': "'", '\u2019': "'",
-        '\u201c': '"', '\u201d': '"', '\u2026': '...', '\u00a0': ' ',
-        '\u2022': '-', '\u2212': '-',
-    }
-    for char, replacement in replacements.items():
-        text = text.replace(char, replacement)
-    return text.encode('latin-1', errors='ignore').decode('latin-1')
 
 async def generate_batch_insight(metrics: dict, high_risk_percentage: float) -> dict:
     fallback = {
@@ -106,15 +89,6 @@ Rules:
             }
 
 
-def fig_to_base64(fig):
-    buf = io.BytesIO()
-    fig.savefig(buf, format='png', bbox_inches='tight')
-    buf.seek(0)
-    img_str = base64.b64encode(buf.read()).decode('utf-8')
-    plt.close(fig)
-    return img_str
-
-
 async def process_batch_upload(file_contents: bytes) -> dict:
     df = pd.read_csv(io.BytesIO(file_contents))
 
@@ -177,58 +151,6 @@ async def process_batch_upload(file_contents: bytes) -> dict:
     ai_insights = await generate_batch_insight(metrics, high_risk_percentage)
     recommended_actions = generate_batch_actions(metrics, ai_insights)
 
-    # --- PDF Generation (uses matplotlib charts) ---
-    sns.set_theme(style="whitegrid")
-    fig1, ax1 = plt.subplots(figsize=(8, 5))
-    type_order = df['type'].value_counts().index
-    sns.countplot(data=df, x='type', hue='type', order=type_order, palette='viridis', ax=ax1, legend=False)
-    ax1.set_title('Transaction Volume by Type')
-    img1_b64 = fig_to_base64(fig1)
-
-    fig2, ax2 = plt.subplots(figsize=(8, 5))
-    sns.histplot(data=df, x='risk_score', bins=20, color='teal', kde=True, ax=ax2)
-    ax2.set_title('Risk Score Distribution')
-    img2_b64 = fig_to_base64(fig2)
-
-    pdf_summary = "Key Anomalies:\n"
-    for a in ai_insights.get('key_anomalies', []):
-        pdf_summary += f"- {a}\n"
-    pdf_summary += f"\nTrend: {ai_insights.get('trend_shifts', '')}\n\nRecommended Actions:\n"
-    for r in ai_insights.get('recommended_actions', []):
-        pdf_summary += f"- {r}\n"
-
-    pdf = FPDF()
-    pdf.add_page()
-    pdf.set_font("Arial", size=16, style='B')
-    pdf.cell(200, 10, txt="Fraud Sentinel AI - Batch Analysis Report", ln=1, align='C')
-    pdf.ln(10)
-    pdf.set_font("Arial", size=12, style='B')
-    pdf.cell(200, 10, txt="1. Executive Summary", ln=1)
-    pdf.set_font("Arial", size=11)
-    pdf.multi_cell(0, 8, txt=sanitize_text(pdf_summary))
-    pdf.ln(10)
-    pdf.set_font("Arial", size=12, style='B')
-    pdf.cell(200, 10, txt="2. Key Metrics", ln=1)
-    pdf.set_font("Arial", size=11)
-    pdf.cell(200, 8, txt=f"- Total Transactions: {metrics['total']:,}", ln=1)
-    pdf.cell(200, 8, txt=f"- High-Risk: {metrics['high_risk_count']:,} ({metrics['high_risk_percentage']}%)", ln=1)
-    pdf.cell(200, 8, txt=f"- Estimated Exposure: ${metrics['estimated_exposure']:,.2f}", ln=1)
-    pdf.cell(200, 8, txt=f"- Analyst Hours Saved: {metrics['analyst_hours_saved']}h", ln=1)
-
-    with tempfile.NamedTemporaryFile(delete=False, suffix=".png") as tmp1, \
-         tempfile.NamedTemporaryFile(delete=False, suffix=".png") as tmp2:
-        tmp1.write(base64.b64decode(img1_b64))
-        tmp2.write(base64.b64decode(img2_b64))
-        tmp1.flush()
-        tmp2.flush()
-        pdf.add_page()
-        pdf.set_font("Arial", size=12, style='B')
-        pdf.cell(200, 10, txt="3. Visualizations", ln=1)
-        pdf.image(tmp1.name, x=10, y=30, w=180)
-        pdf.image(tmp2.name, x=10, y=140, w=180)
-
-    pdf_b64 = base64.b64encode(bytes(pdf.output())).decode('utf-8')
-
     return {
         "metrics": metrics,
         "insights": ai_insights,
@@ -238,5 +160,4 @@ async def process_batch_upload(file_contents: bytes) -> dict:
         },
         "transaction_samples": transaction_samples,
         "recommended_actions": [action.dict() for action in recommended_actions],
-        "pdf_report": pdf_b64,
     }

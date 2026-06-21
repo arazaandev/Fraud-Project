@@ -1,0 +1,11 @@
+venv/
+frontend/node_modules/
+frontend/.next/
+frontend/out/
+backend/.env
+backend/**/__pycache__/
+*.csv
+*.pdf
+*.png
+*.jpg
+*.jpeg

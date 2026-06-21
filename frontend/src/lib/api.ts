@@ -81,5 +81,4 @@ export type BatchResults = {
     risk_distribution: Array<{ bucket: string; count: number }>;
   };
   transaction_samples: Record<string, TransactionSample[]>;
-  pdf_report: string;
 };

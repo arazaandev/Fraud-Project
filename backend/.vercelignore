@@ -1,0 +1,11 @@
+.env
+**/__pycache__/
+ml/train_model.py
+*.csv
+*.pdf
+*.png
+*.jpg
+*.jpeg
+../*.csv
+../venv/
+../frontend/
