@@ -1,11 +1,16 @@
-import pandas as pd
+import csv
 import io
 import re
 import json
+from collections import Counter
 from services.action_service import generate_batch_actions
-from services.ml_service import get_pipeline
+from services.ml_service import analyze_transaction_fields
 from services.llm_service import OPENROUTER_API_KEY
 import httpx
+
+
+REQUIRED_COLS = ['type', 'amount', 'oldbalanceOrg', 'newbalanceOrig', 'oldbalanceDest', 'newbalanceDest']
+RISK_LABELS = ['0-10', '10-20', '20-30', '30-40', '40-50', '50-60', '60-70', '70-80', '80-90', '90-100']
 
 async def generate_batch_insight(metrics: dict, high_risk_percentage: float) -> dict:
     fallback = {
@@ -90,62 +95,84 @@ Rules:
 
 
 async def process_batch_upload(file_contents: bytes) -> dict:
-    df = pd.read_csv(io.BytesIO(file_contents))
+    text = file_contents.decode("utf-8-sig")
+    reader = csv.DictReader(io.StringIO(text))
+    if not reader.fieldnames or not all(col in reader.fieldnames for col in REQUIRED_COLS):
+        raise ValueError(f"CSV must contain columns: {REQUIRED_COLS}")
 
-    required_cols = ['type', 'amount', 'oldbalanceOrg', 'newbalanceOrig', 'oldbalanceDest', 'newbalanceDest']
-    if not all(col in df.columns for col in required_cols):
-        raise ValueError(f"CSV must contain columns: {required_cols}")
+    rows = []
+    for index, raw_row in enumerate(reader, start=2):
+        try:
+            row = {
+                "type": raw_row["type"],
+                "amount": float(raw_row["amount"]),
+                "oldbalanceOrg": float(raw_row["oldbalanceOrg"]),
+                "newbalanceOrig": float(raw_row["newbalanceOrig"]),
+                "oldbalanceDest": float(raw_row["oldbalanceDest"]),
+                "newbalanceDest": float(raw_row["newbalanceDest"]),
+            }
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"Invalid numeric value on CSV row {index}.") from exc
 
-    # Run ML model
-    pipeline = get_pipeline()
-    if pipeline is not None:
-        X = df[required_cols]
-        probabilities = pipeline.predict_proba(X)[:, 1]
-        df['risk_score'] = (probabilities * 100).round(2)
-    else:
-        df['risk_score'] = ((df['amount'] > 100000).astype(int) * 90 + 5).astype(float)
+        row["risk_score"] = round(
+            analyze_transaction_fields(
+                row["type"],
+                row["amount"],
+                row["oldbalanceOrg"],
+                row["newbalanceOrig"],
+                row["oldbalanceDest"],
+                row["newbalanceDest"],
+            )
+            * 100,
+            2,
+        )
+        rows.append(row)
+
+    if not rows:
+        raise ValueError("CSV must contain at least one transaction row.")
 
     # --- Compute Metrics ---
-    total = len(df)
-    high_risk_df = df[df['risk_score'] > 50]
-    high_risk_count = len(high_risk_df)
+    total = len(rows)
+    high_risk_rows = [row for row in rows if row["risk_score"] > 50]
+    high_risk_count = len(high_risk_rows)
     high_risk_percentage = (high_risk_count / total) * 100 if total > 0 else 0
-    estimated_exposure = float(high_risk_df['amount'].sum())
+    estimated_exposure = sum(row["amount"] for row in high_risk_rows)
     auto_cleared = total - high_risk_count
     analyst_hours_saved = round((auto_cleared * 5) / 60, 1)
+    type_counts = Counter(str(row["type"]) for row in rows)
+    amounts = [row["amount"] for row in rows]
 
     metrics = {
         "total": total,
         "high_risk_count": high_risk_count,
         "high_risk_percentage": round(high_risk_percentage, 2),
-        "avg_amount": round(float(df['amount'].mean()), 2),
-        "max_amount": round(float(df['amount'].max()), 2),
-        "top_types": df['type'].value_counts().head(3).to_dict(),
+        "avg_amount": round(sum(amounts) / total, 2),
+        "max_amount": round(max(amounts), 2),
+        "top_types": dict(type_counts.most_common(3)),
         "estimated_exposure": round(estimated_exposure, 2),
         "analyst_hours_saved": analyst_hours_saved,
     }
 
     # --- Chart Data (JSON for Recharts frontend) ---
-    type_counts = df['type'].value_counts().reset_index()
-    type_counts.columns = ['type', 'count']
-    chart_data_types = type_counts.to_dict(orient='records')
-
-    bins = [0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 101]
-    labels = ['0-10', '10-20', '20-30', '30-40', '40-50', '50-60', '60-70', '70-80', '80-90', '90-100']
-    df['risk_bucket'] = pd.cut(df['risk_score'], bins=bins, labels=labels, include_lowest=True)
-    risk_dist = df['risk_bucket'].value_counts().sort_index().reset_index()
-    risk_dist.columns = ['bucket', 'count']
-    chart_data_risk = risk_dist.to_dict(orient='records')
+    chart_data_types = [{"type": txn_type, "count": count} for txn_type, count in type_counts.most_common()]
+    risk_buckets = {label: 0 for label in RISK_LABELS}
+    for row in rows:
+        bucket_index = min(int(row["risk_score"] // 10), 9)
+        risk_buckets[RISK_LABELS[bucket_index]] += 1
+    chart_data_risk = [{"bucket": bucket, "count": count} for bucket, count in risk_buckets.items()]
 
     # --- Transaction Samples for Drill-Down ---
-    sample_cols = ['type', 'amount', 'oldbalanceOrg', 'newbalanceOrig', 'oldbalanceDest', 'newbalanceDest', 'risk_score']
     transaction_samples = {}
-    for txn_type in df['type'].unique():
-        type_df = df[df['type'] == txn_type][sample_cols].head(100)
-        transaction_samples[str(txn_type)] = type_df.to_dict(orient='records')
-    transaction_samples['__high_risk__'] = (
-        high_risk_df[sample_cols].sort_values('risk_score', ascending=False).head(100).to_dict(orient='records')
-    )
+    for row in rows:
+        txn_type = str(row["type"])
+        transaction_samples.setdefault(txn_type, [])
+        if len(transaction_samples[txn_type]) < 100:
+            transaction_samples[txn_type].append(row)
+    transaction_samples['__high_risk__'] = sorted(
+        high_risk_rows,
+        key=lambda row: row["risk_score"],
+        reverse=True,
+    )[:100]
 
     # --- AI Insights (Structured JSON) ---
     ai_insights = await generate_batch_insight(metrics, high_risk_percentage)

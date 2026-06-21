@@ -1,6 +1,6 @@
 .env
 **/__pycache__/
-ml/train_model.py
+ml/
 *.csv
 *.pdf
 *.png

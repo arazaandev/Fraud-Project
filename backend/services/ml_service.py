@@ -1,60 +1,66 @@
-import joblib
-import pandas as pd
-import os
-import time
 from schemas.prediction import TransactionRequest
 
-# Load model globally to avoid loading on every request
-MODEL_PATH = os.path.abspath(os.path.join(os.path.dirname(__file__), '../ml/fraud_model.joblib'))
 
-pipeline = None
-
-
-def load_pipeline():
-    global pipeline
-    start = time.perf_counter()
-    if os.path.exists(MODEL_PATH):
-        pipeline = joblib.load(MODEL_PATH)
-        elapsed = time.perf_counter() - start
-        print(f"Successfully loaded XGBoost model from {MODEL_PATH} in {elapsed:.2f}s")
-    else:
-        print(f"Warning: Model not found at {MODEL_PATH}. It might still be training.")
-    return pipeline
+def _clamp(value: float, lower: float, upper: float) -> float:
+    return max(lower, min(upper, value))
 
 
-def get_pipeline():
-    global pipeline
-    if pipeline is None:
-        try:
-            return load_pipeline()
-        except Exception as e:
-            print(f"Error loading model: {e}")
-            return None
-    return pipeline
+def analyze_transaction_fields(
+    txn_type: str,
+    amount: float,
+    oldbalance_org: float,
+    newbalance_orig: float,
+    oldbalance_dest: float,
+    newbalance_dest: float,
+) -> float:
+    """Lightweight fraud-risk heuristic for Vercel serverless deployment."""
+    amount = max(0, float(amount))
+    oldbalance_org = max(0, float(oldbalance_org))
+    newbalance_orig = max(0, float(newbalance_orig))
+    oldbalance_dest = max(0, float(oldbalance_dest))
+    newbalance_dest = max(0, float(newbalance_dest))
 
+    score = 0.08
+    normalized_type = (txn_type or "").upper()
 
-get_pipeline()
+    if normalized_type in {"TRANSFER", "CASH_OUT"}:
+        score += 0.18
+    elif normalized_type in {"PAYMENT", "DEBIT"}:
+        score += 0.03
+
+    if amount >= 500000:
+        score += 0.32
+    elif amount >= 150000:
+        score += 0.24
+    elif amount >= 50000:
+        score += 0.12
+
+    origin_delta = oldbalance_org - newbalance_orig
+    destination_delta = newbalance_dest - oldbalance_dest
+    origin_drained = oldbalance_org > 0 and newbalance_orig <= max(1, oldbalance_org * 0.05)
+    amount_matches_origin_drop = amount > 0 and abs(origin_delta - amount) <= max(1, amount * 0.03)
+    amount_matches_dest_gain = amount > 0 and abs(destination_delta - amount) <= max(1, amount * 0.05)
+
+    if origin_drained:
+        score += 0.24
+    if amount_matches_origin_drop:
+        score += 0.12
+    if normalized_type in {"TRANSFER", "CASH_OUT"} and amount_matches_dest_gain:
+        score += 0.08
+    if amount > oldbalance_org > 0:
+        score += 0.08
+    if normalized_type == "CASH_OUT" and oldbalance_dest == 0 and newbalance_dest == 0:
+        score += 0.08
+
+    return _clamp(score, 0.01, 0.99)
+
 
 def analyze_transaction_risk(request: TransactionRequest) -> float:
-    active_pipeline = get_pipeline()
-
-    if active_pipeline is None:
-        # Fallback or dummy response if model isn't trained yet
-        if request.amount > 100000 and request.newbalanceOrig == 0:
-            return 0.95
-        return 0.12
-
-    # Convert request to DataFrame for pipeline
-    data = {
-        'type': [request.type],
-        'amount': [request.amount],
-        'oldbalanceOrg': [request.oldbalanceOrg],
-        'newbalanceOrig': [request.newbalanceOrig],
-        'oldbalanceDest': [request.oldbalanceDest],
-        'newbalanceDest': [request.newbalanceDest]
-    }
-    df = pd.DataFrame(data)
-    
-    # Predict probabilities
-    probabilities = active_pipeline.predict_proba(df)
-    return float(probabilities[0][1])
+    return analyze_transaction_fields(
+        request.type,
+        request.amount,
+        request.oldbalanceOrg,
+        request.newbalanceOrig,
+        request.oldbalanceDest,
+        request.newbalanceDest,
+    )

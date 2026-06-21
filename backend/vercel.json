@@ -14,7 +14,7 @@
   ],
   "functions": {
     "main.py": {
-      "excludeFiles": "{ml/train_model.py,**/__pycache__/**,.env,*.csv,../*.csv,../venv/**,../frontend/**}"
+      "excludeFiles": "{ml/**,**/__pycache__/**,.env,*.csv,../*.csv,../venv/**,../frontend/**}"
     }
   }
 }

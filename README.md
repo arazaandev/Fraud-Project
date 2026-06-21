@@ -3,7 +3,7 @@
 Fraud Sentinel AI is a local fraud analysis prototype with:
 
 - A FastAPI backend for single-transaction and batch fraud scoring.
-- An XGBoost pipeline trained from PaySim-style transaction data.
+- A Vercel-friendly heuristic risk scorer for production deployment.
 - A Next.js frontend for transaction review, batch dashboards, and drill-down samples.
 - Optional OpenRouter-powered analyst summaries when `OPENROUTER_API_KEY` is configured.
 
@@ -65,4 +65,4 @@ Place `paysim.csv` in the project root, then run:
 ../venv/Scripts/python ml/train_model.py
 ```
 
-The training script writes `backend/ml/fraud_model.joblib`.
+The training script writes `backend/ml/fraud_model.joblib`. The Vercel backend excludes `backend/ml/` from its serverless bundle and uses the lightweight scorer in `backend/services/ml_service.py` to stay under Vercel's function size limit.
